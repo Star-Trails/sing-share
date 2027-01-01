@@ -67,37 +67,43 @@ jobs:
             os: windows-latest
             target: windows
             arch: ""
-            components: windows-linker
+            components: ""
+            extra_component: windows-linker
             archive_name: sing-share-windows-x64.zip
           - name: windows-arm64
             os: windows-11-arm
             target: windows
             arch: ""
             components: ""
+            extra_component: ""
             archive_name: sing-share-windows-arm64.zip
           - name: macos-arm64
-            os: macos-14
+            os: macos-latest
             target: macos
             arch: arm64
             components: macos-linker
+            extra_component: ""
             archive_name: sing-share-macos-arm64.tar.gz
           - name: macos-x64
-            os: macos-14
+            os: macos-latest
             target: macos
             arch: x86_64
             components: macos-linker
+            extra_component: ""
             archive_name: sing-share-macos-x64.tar.gz
           - name: linux-x64
             os: ubuntu-24.04
             target: linux
             arch: ""
             components: linux-linker
+            extra_component: ""
             archive_name: sing-share-linux-x64.tar.gz
           - name: linux-arm64
             os: ubuntu-24.04-arm
             target: linux
             arch: ""
             components: ""
+            extra_component: ""
             archive_name: sing-share-linux-arm64.tar.gz
     runs-on: ${{ matrix.os }}
     steps:
@@ -118,6 +124,10 @@ jobs:
           nsh-setup: false
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Install Windows linker component
+        if: matrix.extra_component != ''
+        shell: bash
+        run: nsh component add "${{ matrix.extra_component }}"
       - name: Package application
         shell: bash
         run: |
