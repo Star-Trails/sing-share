@@ -84,13 +84,6 @@ jobs:
             components: macos-linker
             extra_component: ""
             archive_name: sing-share-macos-arm64.tar.gz
-          - name: macos-x64
-            os: macos-latest
-            target: macos
-            arch: x86_64
-            components: macos-linker
-            extra_component: ""
-            archive_name: sing-share-macos-x64.tar.gz
           - name: linux-x64
             os: ubuntu-24.04
             target: linux
@@ -191,7 +184,6 @@ jobs:
             sing-share-windows-x64.zip \
             sing-share-windows-arm64.zip \
             sing-share-macos-arm64.tar.gz \
-            sing-share-macos-x64.tar.gz \
             sing-share-linux-x64.tar.gz \
             sing-share-linux-arm64.tar.gz; do
             test -s "$name"
