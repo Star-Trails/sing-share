@@ -1,0 +1,38 @@
+{
+  "name": "sing-share",
+  "id": "io.singbox.singshare",
+  "version": "0.2.0",
+  "build": 1,
+  "nsh": ">=0.12",
+  "entry": "App.tsx",
+  "icon": "assets/icon.png",
+  "theme": "theme.json",
+  "appearance": "system",
+  "singleInstance": true,
+  "application": {
+    "quitMode": "lastWindowClosed"
+  },
+  "window": {
+    "title": "sing-share",
+    "defaultSize": { "width": 560, "height": 740 },
+    "minSize": { "width": 480, "height": 640 },
+    "titleBar": { "style": "hidden", "height": 48 }
+  },
+  "fileTypes": [
+    {
+      "name": "sing-box JSON Configuration",
+      "extensions": ["json"],
+      "mimeTypes": ["application/json"],
+      "contentTypes": ["public.json"],
+      "role": "viewer"
+    }
+  ],
+  "capabilities": {
+    "windows": { "max": 1 },
+    "application": true,
+    "picker": true,
+    "fs": {
+      "read": ["/"]
+    }
+  }
+}

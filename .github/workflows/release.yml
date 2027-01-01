@@ -9,147 +9,202 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.2.0)"
         required: false
         default: ""
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   test:
-    name: Unit Tests & Typecheck
+    name: Check, Build & Test
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
-          cache: true
-      - uses: oven-sh/setup-bun@v2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
         with:
-          bun-version: "1.4.0"
-      - name: Install Linux build dependencies
+          version: "12.28.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.12.0"
+          nsh-setup: false
+      - name: Check version and release notes
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-      - name: Go Unit Tests
-        run: go test -v ./internal/bpf ./services
-      - name: Frontend Dependencies
-        working-directory: frontend
-        run: bun install --frozen-lockfile
-      - name: QRS Smoke Test
-        working-directory: frontend
-        run: bun run qrs:smoke
-      - name: Frontend Typecheck & Build
-        working-directory: frontend
-        run: bun run build
+          test "$TAG" = "v$(jq -r .version nsh.json)"
+          test "${TAG#v}" = "$(jq -r .version package.json)"
+          test -s ".github/release-notes/$TAG.md"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Type check
+        run: nsh check
+      - name: Build bundle
+        run: nsh build
+      - name: Run unit & UI tests
+        run: nsh test
 
   build:
-    name: Build ${{ matrix.target }}
+    name: Package ${{ matrix.name }}
     needs: [test]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: windows-amd64
+          - name: windows-x64
             os: windows-latest
-            arch: amd64
-            archive_name: sing-share-windows-amd64.zip
-            binary: bin/sing-share.exe
-          - target: windows-arm64
-            os: windows-latest
-            arch: arm64
+            target: windows
+            arch: ""
+            components: windows-linker
+            archive_name: sing-share-windows-x64.zip
+          - name: windows-arm64
+            os: windows-11-arm
+            target: windows
+            arch: ""
+            components: ""
             archive_name: sing-share-windows-arm64.zip
-            binary: bin/sing-share.exe
-          - target: darwin-amd64
+          - name: macos-arm64
             os: macos-14
-            arch: amd64
-            archive_name: sing-share-darwin-amd64.tar.gz
-            binary: bin/sing-share
-          - target: darwin-arm64
-            os: macos-14
+            target: macos
             arch: arm64
-            archive_name: sing-share-darwin-arm64.tar.gz
-            binary: bin/sing-share
-          - target: linux-amd64
+            components: macos-linker
+            archive_name: sing-share-macos-arm64.tar.gz
+          - name: macos-x64
+            os: macos-14
+            target: macos
+            arch: x86_64
+            components: macos-linker
+            archive_name: sing-share-macos-x64.tar.gz
+          - name: linux-x64
             os: ubuntu-24.04
-            arch: amd64
-            archive_name: sing-share-linux-amd64.tar.gz
-            binary: bin/sing-share
-          - target: linux-arm64
+            target: linux
+            arch: ""
+            components: linux-linker
+            archive_name: sing-share-linux-x64.tar.gz
+          - name: linux-arm64
             os: ubuntu-24.04-arm
-            arch: arm64
+            target: linux
+            arch: ""
+            components: ""
             archive_name: sing-share-linux-arm64.tar.gz
-            binary: bin/sing-share
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
         with:
-          go-version: "1.27.x"
-          cache: true
-      - uses: oven-sh/setup-bun@v2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
         with:
-          bun-version: "1.4.0"
-      - name: Install Linux build dependencies
-        if: startsWith(matrix.target, 'linux-')
+          version: "12.28.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.12.0"
+          components: ${{ matrix.components }}
+          nsh-setup: false
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Package application
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-      - name: Install Wails v3 CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.16
-      - name: Build Application
-        run: wails3 build ARCH=${{ matrix.arch }}
-      - name: Package Archive (Windows)
+          if [ -n "${{ matrix.arch }}" ]; then
+            nsh package --target "${{ matrix.target }}" --arch "${{ matrix.arch }}" -o dist/out
+          else
+            nsh package --target "${{ matrix.target }}" -o dist/out
+          fi
+          ls -la dist/out
+      - name: Prepare release archive (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          mkdir dist
-          Compress-Archive -Path ${{ matrix.binary }} -DestinationPath dist/${{ matrix.archive_name }}
-      - name: Package Archive (Unix)
-        if: runner.os != 'Windows'
+          New-Item -ItemType Directory -Force dist/release | Out-Null
+          $zip = Get-ChildItem dist/out/*.zip | Select-Object -First 1
+          if (-not $zip) { throw "No packaged .zip found in dist/out" }
+          Copy-Item $zip.FullName "dist/release/${{ matrix.archive_name }}"
+      - name: Prepare release archive (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
         run: |
-          mkdir -p dist
-          chmod +x ${{ matrix.binary }}
-          tar -czf dist/${{ matrix.archive_name }} -C bin $(basename ${{ matrix.binary }})
-      - name: Upload Release Archive Artifact
+          mkdir -p dist/release
+          app_path=$(find dist/out -maxdepth 1 -name '*.app' | head -n 1)
+          test -n "$app_path"
+          tar -czf "dist/release/${{ matrix.archive_name }}" -C dist/out "$(basename "$app_path")"
+      - name: Prepare release archive (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist/release
+          archive=$(find dist/out -maxdepth 1 -name '*.tar.gz' | head -n 1)
+          test -n "$archive"
+          cp "$archive" "dist/release/${{ matrix.archive_name }}"
+      - name: Upload release archive
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
-          path: dist/${{ matrix.archive_name }}
+          name: ${{ matrix.name }}
+          path: dist/release/${{ matrix.archive_name }}
           if-no-files-found: error
 
   publish:
     name: Publish Release
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     needs: [build]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Download all built archives
+        with:
+          persist-credentials: false
+      - name: Download built archives
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-      - name: Generate Checksums
+      - name: Verify archives and generate checksums
         working-directory: artifacts
         run: |
-          sha256sum * > checksums.txt
+          for name in \
+            sing-share-windows-x64.zip \
+            sing-share-windows-arm64.zip \
+            sing-share-macos-arm64.tar.gz \
+            sing-share-macos-x64.tar.gz \
+            sing-share-linux-x64.tar.gz \
+            sing-share-linux-arm64.tar.gz; do
+            test -s "$name"
+          done
+          LC_ALL=C sha256sum sing-share-* > checksums.txt
           cat checksums.txt
-      - name: Determine Release Tag
+      - name: Determine release tag
         id: tag
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag_name }}" ]; then
-            echo "val=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
+            echo "val=${{ github.event.inputs.tag_name }}" >> "$GITHUB_OUTPUT"
           else
-            echo "val=${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            echo "val=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           fi
-      - name: Publish to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag.outputs.val }}
-          files: artifacts/*
-          generate_release_notes: true
-          draft: false
-          prerelease: false
+      - name: Upload draft and publish immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.val }}
+        run: |
+          test -s ".github/release-notes/$TAG.md"
+          gh release create "$TAG" artifacts/* --draft --verify-tag \
+            --title "sing-share $TAG" \
+            --notes-file ".github/release-notes/$TAG.md"
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .immutable)" = true

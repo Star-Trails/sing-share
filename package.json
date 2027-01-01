@@ -1,0 +1,10 @@
+{
+  "name": "sing-share",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.28.0",
+  "dependencies": {
+    "uqr": "^0.1.3"
+  }
+}
